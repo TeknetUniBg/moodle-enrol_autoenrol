@@ -63,11 +63,11 @@ class rule_evaluator {
         if ($json === null || $json === '') {
             return null;
         }
-        if (isguestuser($this->userid)) {
+        if (isguestuser($this->userid) || !self::profile_condition_enabled()) {
             return null;
         }
         $structure = json_decode($json);
-        if (!is_object($structure) || !property_exists($structure, 'c')) {
+        if (!is_object($structure) || !property_exists($structure, 'c') || !self::valid_root($structure)) {
             return null;
         }
         try {
@@ -75,6 +75,49 @@ class rule_evaluator {
         } catch (unsupported_rule_exception $e) {
             return null;
         }
+    }
+
+    /**
+     * The core ignores the conditions of a disabled availability plugin: leave such rules to the core.
+     *
+     * @return bool
+     */
+    protected static function profile_condition_enabled(): bool {
+        static $enabled = null;
+        if ($enabled === null) {
+            $plugins = \core_plugin_manager::instance()->get_enabled_plugins('availability');
+            $enabled = is_array($plugins) && array_key_exists('profile', $plugins);
+        }
+        return $enabled;
+    }
+
+    /**
+     * Show options of the root group, checked as \core_availability\tree does.
+     *
+     * An invalid root makes the core refuse the rule: such rules are left to the core.
+     *
+     * @param \stdClass $root Root structure
+     * @return bool
+     */
+    protected static function valid_root(\stdClass $root): bool {
+        if (!isset($root->op) || !isset($root->c) || !is_array($root->c)) {
+            return false;
+        }
+        if ($root->op === '&' || $root->op === '!|') {
+            if (!isset($root->showc) || !is_array($root->showc) || count($root->showc) != count($root->c)) {
+                return false;
+            }
+            foreach ($root->showc as $value) {
+                if (!is_bool($value)) {
+                    return false;
+                }
+            }
+        } else if ($root->op === '|' || $root->op === '!&') {
+            if (!isset($root->show) || !is_bool($root->show)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

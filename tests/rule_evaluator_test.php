@@ -93,7 +93,11 @@ final class rule_evaluator_test extends \advanced_testcase {
             }
             return $c;
         };
+        // Root groups need showc (and, not or) or show (or, not and), as the editor saves them.
         $tree = function(string $op, array $children): array {
+            if ($op === '|' || $op === '!&') {
+                return ['op' => $op, 'c' => $children, 'show' => true];
+            }
             return ['op' => $op, 'c' => $children, 'showc' => array_fill(0, count($children), true)];
         };
         $rules = [
@@ -147,6 +151,11 @@ final class rule_evaluator_test extends \advanced_testcase {
         $json = json_encode(['op' => '&', 'c' => [['type' => 'date', 'd' => '>=', 't' => time()]], 'showc' => [true]]);
         $this->assertNull((new rule_evaluator($this->users['student']->id))->evaluate($json));
         $this->assertNull((new rule_evaluator($this->users['student']->id))->evaluate('not json'));
+        // Invalid root (an "or" group needs show, not showc): the core refuses it.
+        $invalid = json_encode(['op' => '|', 'c' => [
+            ['type' => 'profile', 'cf' => 'corsolaurea', 'op' => 'isequalto', 'v' => '61-270'],
+        ], 'showc' => [true]]);
+        $this->assertNull((new rule_evaluator($this->users['student']->id))->evaluate($invalid));
     }
 
     /**
