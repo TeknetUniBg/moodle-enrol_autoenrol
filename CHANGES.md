@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 ### Changed
 - Updated strings to match self enrolment
+- Faster login sync: user data is loaded once per sync instead of some queries for every instance
+  (existing enrolment, is_enrolled(), course record and modinfo, one query for every profile condition).
+  Rules made only of user profile conditions are evaluated in memory with the comparison of the core
+  condition; any other rule still uses the core availability API, so results do not change.
+  Checks without database access come first in enrol_allowed().
+  With the "keep" unenrol action the rule of an enrolled user is no more checked at every login
+  when it cannot change anything (no unsuspend, no groups).
+  New read only CLI script cli/check_rule_evaluation.php compares the two evaluations and counts queries.
 
 ## [2.4.1] - 2025-03-14
 ### Fixed

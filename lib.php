@@ -198,31 +198,21 @@ class enrol_autoenrol_plugin extends enrol_plugin {
      * Custom function, checks to see if user fulfills
      * our requirements before enrolling them.
      *
+     * The checks that need no database access come first: the result is the same,
+     * because every check can only refuse the enrolment.
+     *
      * @param stdClass $instance
      * @param object $user
+     * @param \enrol_autoenrol\sync_cache|null $cache Data of the user loaded once by sync_user_enrolments()
      *
      * @return bool
      */
-    public function enrol_allowed(stdClass $instance, $user) {
+    public function enrol_allowed(stdClass $instance, $user, ?\enrol_autoenrol\sync_cache $cache = null) {
         global $DB;
 
         if (isguestuser($user)) {
             // Can not enrol guest!!
             return false;
-        }
-
-        // Do not reenrol if already enrolled with this method.
-        if ($DB->record_exists('user_enrolments', ['userid' => $user->id, 'enrolid' => $instance->id])) {
-            return false;
-        }
-
-        if (!$instance->customint8) {
-            // Do not reenrol if already enrolled with another method.
-            $context = context_course::instance($instance->courseid);
-            if (is_enrolled($context, $user)) {
-                // No need to enrol someone who is already enrolled.
-                return false;
-            }
         }
 
         if ($instance->status != ENROL_INSTANCE_ENABLED) {
@@ -242,6 +232,31 @@ class enrol_autoenrol_plugin extends enrol_plugin {
             return false;
         }
 
+        // Do not reenrol if already enrolled with this method.
+        if ($cache) {
+            if ($cache->has_enrolment($instance->id)) {
+                return false;
+            }
+        } else if ($DB->record_exists('user_enrolments', ['userid' => $user->id, 'enrolid' => $instance->id])) {
+            return false;
+        }
+
+        if (!$instance->customint8) {
+            // Do not reenrol if already enrolled with another method.
+            if ($cache) {
+                if ($cache->is_enrolled_in_course($instance->courseid)) {
+                    // No need to enrol someone who is already enrolled.
+                    return false;
+                }
+            } else {
+                $context = context_course::instance($instance->courseid);
+                if (is_enrolled($context, $user)) {
+                    // No need to enrol someone who is already enrolled.
+                    return false;
+                }
+            }
+        }
+
         if ($instance->customint5 > 0) {
             // We need to check that we haven't reached the limit count.
             $totalenrolments = $DB->count_records('user_enrolments', ['enrolid' => $instance->id]);
@@ -250,7 +265,7 @@ class enrol_autoenrol_plugin extends enrol_plugin {
             }
         }
 
-        if (!$this->check_rule($instance, $user)) {
+        if (!$this->check_rule($instance, $user, $cache)) {
             return false;
         }
 
@@ -262,14 +277,23 @@ class enrol_autoenrol_plugin extends enrol_plugin {
      *
      * @param stdClass $instance
      * @param object   $user
+     * @param \enrol_autoenrol\sync_cache|null $cache Data of the user loaded once by sync_user_enrolments()
      *
      * @return bool
      */
-    private function check_rule($instance, $user) {
+    private function check_rule($instance, $user, ?\enrol_autoenrol\sync_cache $cache = null) {
         // Very quick check to see if the user is being filtered.
         if (!empty($instance->customtext2)) {
             if (!is_object($user)) {
                 return false;
+            }
+
+            if ($cache) {
+                // Rules made only of profile conditions are evaluated without further queries.
+                $result = $cache->get_rule_evaluator()->evaluate($instance->customtext2);
+                if ($result !== null) {
+                    return $result;
+                }
             }
 
             $info = new \enrol_autoenrol\filter_info($instance);
@@ -286,11 +310,12 @@ class enrol_autoenrol_plugin extends enrol_plugin {
      *
      * @param stdClass $instance course enrol instance
      * @param stdClass $user     user data
+     * @param \enrol_autoenrol\sync_cache|null $cache Data of the user loaded once by sync_user_enrolments()
      *
      * @return bool true means enrolled, false means not enrolled
      * @throws coding_exception
      */
-    public function user_autoenrol(stdClass $instance, stdClass $user) {
+    public function user_autoenrol(stdClass $instance, stdClass $user, ?\enrol_autoenrol\sync_cache $cache = null) {
         if ($instance->customint1 == 2) {
             return false;
         }
@@ -301,7 +326,7 @@ class enrol_autoenrol_plugin extends enrol_plugin {
         if ($instance->enrol !== 'autoenrol') {
             throw new coding_exception('Invalid enrol instance type!');
         }
-        if ($this->enrol_allowed($instance, $user)) {
+        if ($this->enrol_allowed($instance, $user, $cache)) {
             $timestart = time();
             if ($instance->enrolperiod) {
                 $timeend = $timestart + $instance->enrolperiod;
@@ -309,6 +334,9 @@ class enrol_autoenrol_plugin extends enrol_plugin {
                 $timeend = 0;
             }
             $this->enrol_user($instance, $user->id, $instance->roleid, $timestart, $timeend);
+            if ($cache) {
+                $cache->add_enrolment($instance->id, $instance->courseid);
+            }
             $this->process_group($instance, $user);
             // Send welcome message.
             if ($instance->customint7 != ENROL_DO_NOT_SEND_EMAIL) {
@@ -401,18 +429,22 @@ class enrol_autoenrol_plugin extends enrol_plugin {
         }
         // Now get a record of all of the users enrolments.
         $userenrolments = $DB->get_records('user_enrolments', ['userid' => $user->id], null, '*');
+        // The rest of the data of the user is loaded once and only if needed.
+        $cache = new \enrol_autoenrol\sync_cache($user->id, $userenrolments);
+
+        // When the rule of an enrolled user is no more verified nothing happens with the keep action:
+        // the check is needed only to unsuspend or to update groups.
+        $unenrolaction = $this->get_config('autounenrolaction');
+        $keepenrolled = ($unenrolaction !== false && $unenrolaction == ENROL_EXT_REMOVED_KEEP);
+        $allowunsuspend = $this->get_config('allowunsuspend');
+
         // Run through all of the autoenrolment instances and check that the user has been enrolled.
         foreach ($instances as $instance) {
-            $found = false;
-            foreach ($userenrolments as $userenrolment) {
-                if ($userenrolment->enrolid == $instance->id) {
-                    $found = true;
-                }
-            }
+            $found = $cache->has_enrolment($instance->id);
 
             if (!$found && (($this->get_config('loginenrol') && ($instance->customint1 == 1)) || !$onlogin)) {
                 // If user is not enrolled and this instance enrol on login or called with sync task, try to enrol.
-                if ($this->user_autoenrol($instance, $user)) {
+                if ($this->user_autoenrol($instance, $user, $cache)) {
                     if ($onlogin) {
                         // Purge the associated caches for the current user only.
                         $presignupcache = \cache::make('core', 'presignup');
@@ -420,8 +452,12 @@ class enrol_autoenrol_plugin extends enrol_plugin {
                     }
                 }
             } else if ($found) {
+                if ($keepenrolled && !$allowunsuspend && !$this->has_group_attribute($instance)) {
+                    // Checking the rule would change nothing.
+                    continue;
+                }
                 // If user is enrolled check if the rule still verified.
-                if (!$this->check_rule($instance, $user)) {
+                if (!$this->check_rule($instance, $user, $cache)) {
                     if (!$context = context_course::instance($instance->courseid, IGNORE_MISSING)) {
                         // Very weird.
                         continue;
@@ -847,6 +883,23 @@ class enrol_autoenrol_plugin extends enrol_plugin {
      * @param stdClass $instance
      * @param object   $user
      */
+    /**
+     * Tells if the instance puts its users in groups (same test as process_group()).
+     *
+     * @param stdClass $instance
+     *
+     * @return bool
+     */
+    private function has_group_attribute(stdClass $instance): bool {
+        if (isset($instance->customchar3) && ($instance->customchar3 != '-')) {
+            return !empty($instance->customchar3);
+        } else if (isset($instance->customint2)) {
+            $oldfields = [0 => '', 1 => 'auth', 2 => 'department', 3 => 'institution', 4 => 'lang', 5 => 'email'];
+            return !empty($oldfields[$instance->customint2] ?? '');
+        }
+        return false;
+    }
+
     private function process_group(stdClass $instance, $user) {
         global $CFG;
 
