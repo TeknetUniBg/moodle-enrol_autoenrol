@@ -53,7 +53,7 @@ if ($options['help']) {
     echo "Read only check of the fast rule evaluation of enrol_autoenrol.
 
 Options:
---users=N     Number of recently active users to compare (default 50)
+--users=N     Number of recently active users to compare (default 50, 0 = no comparison)
 --userid=ID   User for the cost measure of the login sync checks (default: none)
 -h, --help    Print out this help
 
@@ -73,15 +73,22 @@ $instances = $DB->get_records('enrol', ['enrol' => 'autoenrol', 'status' => ENRO
 $withrule = array_filter($instances, function($instance) {
     return !empty($instance->customtext2);
 });
-$userids = $DB->get_fieldset_sql(
-    "SELECT id FROM {user} WHERE deleted = 0 AND suspended = 0 AND id > 2 ORDER BY lastaccess DESC",
-    [], 0, (int)$options['users']);
+// Note: a limit of 0 means "no limit" for the DML API, so --users=0 must skip the comparison.
+$userids = [];
+if ((int)$options['users'] > 0) {
+    $userids = $DB->get_fieldset_sql(
+        "SELECT id FROM {user} WHERE deleted = 0 AND suspended = 0 AND id > 2 ORDER BY lastaccess DESC",
+        [], 0, (int)$options['users']);
+}
 
 $compared = 0;
 $same = 0;
 $fallback = [];
 $differences = [];
-foreach ($userids as $userid) {
+foreach ($userids as $index => $userid) {
+    if ($index % 10 == 0) {
+        fwrite(STDERR, "Users compared: {$index}/" . count($userids) . "\n");
+    }
     $evaluator = new \enrol_autoenrol\rule_evaluator((int)$userid);
     foreach ($withrule as $instance) {
         $fast = $evaluator->evaluate($instance->customtext2);
