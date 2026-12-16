@@ -1,0 +1,74 @@
+# >>> Blocco comune TeknetUniBg (fonte: unibg-moodle/gitignore-comune, 16/12/2026) >>>
+# Uguale in tutti i repository: non modificarlo qui, cambia la fonte e ricopialo.
+# Le regole proprie del repository vanno sotto il blocco. Un file gia' tracciato non viene
+# ignorato: va tolto con "git rm --cached <file>". Eccezione voluta: "!<percorso>" sotto il blocco.
+
+# --- Segreti e credenziali ---
+.env
+.env.*
+!.env.example
+!.env.dist
+config.ini
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.csr
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.ppk
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+*.ovpn
+.netrc
+.pgpass
+.my.cnf
+.htpasswd
+auth.json
+credentials.json
+secrets.*
+*.secret
+
+# --- Dump, backup ed export di database ---
+# *.sql non c'e': le query di sola lettura (kit/sql, sql_query) si versionano.
+*.sql.gz
+*.sql.zst
+*.sql.bz2
+*.sql.xz
+*.sql.zip
+*.dump
+*dump*.sql
+*.bak
+# Backup di Moodle: contengono utenti, iscrizioni e contenuti dei corsi
+*.mbz
+
+# --- Log ---
+*.log
+
+# --- Sistema operativo ---
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# --- Editor e Office ---
+*.swp
+*.swo
+*~
+~$*
+.~lock.*#
+.idea/
+.vscode/
+
+# --- Dipendenze e cache ---
+node_modules/
+__pycache__/
+*.py[cod]
+# <<< Blocco comune TeknetUniBg <<<
